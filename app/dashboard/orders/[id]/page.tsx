@@ -34,6 +34,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { formatINR } from "@/lib/format-price";
 import { CourierStatus } from "@/components/admin/courier-status";
 import { DeliveryBookingForm } from "@/components/admin/delivery-booking-form";
+import { OrderSourceCard } from "@/components/admin/orders/order-source-card";
 import type { DeliveryBooking } from "@/lib/delivery-booking";
 
 type OrderDetailItem = {
@@ -78,6 +79,7 @@ export type OrderDetailData = {
   internalNotes?: string;
   paymentMethod?: string;
   paymentVerified?: boolean;
+  attribution?: unknown;
   user?: {
     id: string;
     name: string;
@@ -805,6 +807,8 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
                     )}
                   </div>
                 </div>
+
+                <OrderSourceCard attribution={order.attribution} />
 
                 {/* Shipping Address Card */}
                 <div className="overflow-hidden rounded-xl border border-black/10 bg-white shadow-sm p-5 space-y-3">

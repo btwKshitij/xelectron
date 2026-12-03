@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   BarChart3,
   CalendarDays,
@@ -21,6 +21,9 @@ import { formatINR } from "@/lib/format-price";
 
 type AnalyticsData = {
   range: string;
+  rangeLabel: string;
+  from: string | null;
+  to: string | null;
   grossSales: number;
   totalOrders: number;
   ordersFulfilled: number;
@@ -36,6 +39,20 @@ const currencyFormatter = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 0,
 });
 
+/** YYYY-MM-DD in the viewer's local calendar (not UTC, which is off by a day before 05:30 IST). */
+function toDateInputValue(date: Date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function daysAgo(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return date;
+}
+
 export function AnalyticsView({
   analytics,
   selectedRange,
@@ -44,16 +61,14 @@ export function AnalyticsView({
   selectedRange: string;
 }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const [isPending, startTransition] = useTransition();
+  const isCustom = selectedRange === "custom";
 
-  const [showCustomRange, setShowCustomRange] = useState(false);
-  const [customFrom, setCustomFrom] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 30);
-    return d.toISOString().slice(0, 10);
-  });
-  const [customTo, setCustomTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [showCustomRange, setShowCustomRange] = useState(isCustom);
+  const [customFrom, setCustomFrom] = useState(() => analytics.from || toDateInputValue(daysAgo(29)));
+  const [customTo, setCustomTo] = useState(() => analytics.to || toDateInputValue(new Date()));
   const [isExporting, setIsExporting] = useState(false);
+  const customRangeInvalid = !customFrom || !customTo || customFrom > customTo;
 
   const rangePresets = [
     { label: "All time", value: "all" },
@@ -64,19 +79,35 @@ export function AnalyticsView({
     { label: "Quarter to date", value: "quarter" },
   ];
 
+  function navigate(query: string) {
+    startTransition(() => {
+      router.push(`/dashboard/analytics?${query}`, { scroll: false });
+    });
+  }
+
   function handleSelectPreset(val: string) {
     setShowCustomRange(false);
-    router.push(`/dashboard/analytics?range=${val}`);
+    navigate(new URLSearchParams({ range: val }).toString());
   }
 
   function handleApplyCustom() {
-    router.push(`/dashboard/analytics?range=custom&from=${customFrom}&to=${customTo}`);
+    if (customRangeInvalid) return;
+    navigate(new URLSearchParams({ range: "custom", from: customFrom, to: customTo }).toString());
+  }
+
+  function exportQuery() {
+    const params = new URLSearchParams({ range: selectedRange });
+    if (isCustom && analytics.from && analytics.to) {
+      params.set("from", analytics.from);
+      params.set("to", analytics.to);
+    }
+    return params.toString();
   }
 
   async function handleDownloadReport() {
     try {
       setIsExporting(true);
-      const res = await fetch(`/api/admin/analytics/export?range=${selectedRange}`);
+      const res = await fetch(`/api/admin/analytics/export?${exportQuery()}`, { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to generate CSV export");
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -95,7 +126,7 @@ export function AnalyticsView({
   }
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 transition-opacity ${isPending ? "pointer-events-none opacity-60" : ""}`} aria-busy={isPending}>
       {/* Top Header & Action Row */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -140,7 +171,7 @@ export function AnalyticsView({
 
             <div className="inline-flex items-center rounded-lg border border-black/15 bg-slate-50 p-0.5">
               {rangePresets.map((preset) => {
-                const isActive = selectedRange === preset.value && !showCustomRange;
+                const isActive = selectedRange === preset.value && !showCustomRange && !isCustom;
                 return (
                   <button
                     key={preset.value}
@@ -161,8 +192,9 @@ export function AnalyticsView({
             <button
               type="button"
               onClick={() => setShowCustomRange(!showCustomRange)}
+              aria-expanded={showCustomRange}
               className={`h-8 rounded-lg border px-3 text-xs font-medium transition cursor-pointer flex items-center gap-1.5 ${
-                showCustomRange
+                showCustomRange || isCustom
                   ? "border-black bg-black text-white"
                   : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
               }`}
@@ -173,7 +205,7 @@ export function AnalyticsView({
           </div>
 
           <div className="text-xs text-slate-500 font-medium">
-            Active view: <strong className="text-slate-900 capitalize">{selectedRange.replace("days_", "Last " + "").replace("last", "Last ")}</strong>
+            Active view: <strong className="text-slate-900">{analytics.rangeLabel}</strong>
           </div>
         </div>
 
@@ -185,6 +217,7 @@ export function AnalyticsView({
               <input
                 type="date"
                 value={customFrom}
+                max={customTo || undefined}
                 onChange={(e) => setCustomFrom(e.target.value)}
                 className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs outline-none focus:border-black"
               />
@@ -195,6 +228,8 @@ export function AnalyticsView({
               <input
                 type="date"
                 value={customTo}
+                min={customFrom || undefined}
+                max={toDateInputValue(new Date())}
                 onChange={(e) => setCustomTo(e.target.value)}
                 className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs outline-none focus:border-black"
               />
@@ -203,7 +238,8 @@ export function AnalyticsView({
             <button
               type="button"
               onClick={handleApplyCustom}
-              className="h-8 rounded-md bg-[#0a7ae6] px-3 text-xs font-semibold text-white hover:bg-blue-600 transition cursor-pointer"
+              disabled={customRangeInvalid || isPending}
+              className="h-8 rounded-md bg-[#0a7ae6] px-3 text-xs font-semibold text-white hover:bg-blue-600 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
             >
               Apply Filter
             </button>

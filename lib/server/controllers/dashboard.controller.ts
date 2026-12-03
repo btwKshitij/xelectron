@@ -19,97 +19,140 @@ export async function getOrdersForDashboard() {
   return orders.filter(isOrderPaidOrCod);
 }
 
-function parseRangeDates(rangeParam: string = "last30"): {
-  fromDate: Date;
-  toDate: Date;
-  previousFromDate: Date;
-  previousToDate: Date;
-  label: string;
-  isSingleDay: boolean;
-} {
-  const today = new Date();
-  const endOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999);
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
+// All dashboard day boundaries are in India Standard Time (UTC+05:30, no DST),
+// regardless of the server's own timezone (production runs in UTC).
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const STORE_TIME_ZONE = "Asia/Kolkata";
 
-  let fromDate: Date;
-  let toDate: Date;
-  let previousFromDate: Date;
-  let previousToDate: Date;
-  let label: string;
-  let isSingleDay = false;
-
-  const cleanParam = rangeParam.toLowerCase().trim();
-
-  if (cleanParam === "today") {
-    fromDate = startOfToday;
-    toDate = endOfToday;
-    isSingleDay = true;
-    label = "Today";
-
-    previousFromDate = new Date(startOfToday);
-    previousFromDate.setDate(previousFromDate.getDate() - 1);
-    previousToDate = new Date(endOfToday);
-    previousToDate.setDate(previousToDate.getDate() - 1);
-  } else if (cleanParam === "yesterday") {
-    const startOfYesterday = new Date(startOfToday);
-    startOfYesterday.setDate(startOfYesterday.getDate() - 1);
-    const endOfYesterday = new Date(endOfToday);
-    endOfYesterday.setDate(endOfYesterday.getDate() - 1);
-
-    fromDate = startOfYesterday;
-    toDate = endOfYesterday;
-    isSingleDay = true;
-    label = "Yesterday";
-
-    previousFromDate = new Date(startOfYesterday);
-    previousFromDate.setDate(previousFromDate.getDate() - 1);
-    previousToDate = new Date(endOfYesterday);
-    previousToDate.setDate(previousToDate.getDate() - 1);
-  } else if (cleanParam === "last7" || cleanParam === "7d") {
-    fromDate = new Date(startOfToday);
-    fromDate.setDate(fromDate.getDate() - 6);
-    toDate = endOfToday;
-    label = "Last 7 days";
-
-    const duration = toDate.getTime() - fromDate.getTime();
-    previousToDate = new Date(fromDate.getTime() - 1);
-    previousFromDate = new Date(previousToDate.getTime() - duration);
-  } else if (cleanParam === "quarter") {
-    const currentMonth = today.getMonth();
-    const quarterStartMonth = Math.floor(currentMonth / 3) * 3;
-    fromDate = new Date(today.getFullYear(), quarterStartMonth, 1, 0, 0, 0, 0);
-    toDate = endOfToday;
-    label = "Quarter to date";
-
-    const duration = toDate.getTime() - fromDate.getTime();
-    previousToDate = new Date(fromDate.getTime() - 1);
-    previousFromDate = new Date(previousToDate.getTime() - duration);
-  } else if (cleanParam.startsWith("days_")) {
-    const count = parseInt(cleanParam.replace("days_", ""), 10) || 30;
-    fromDate = new Date(startOfToday);
-    fromDate.setDate(fromDate.getDate() - (count - 1));
-    toDate = endOfToday;
-    label = `Last ${count} days`;
-
-    const duration = toDate.getTime() - fromDate.getTime();
-    previousToDate = new Date(fromDate.getTime() - 1);
-    previousFromDate = new Date(previousToDate.getTime() - duration);
-  } else {
-    // Default: Last 30 days
-    fromDate = new Date(startOfToday);
-    fromDate.setDate(fromDate.getDate() - 29);
-    toDate = endOfToday;
-    label = "Last 30 days";
-
-    const duration = toDate.getTime() - fromDate.getTime();
-    previousToDate = new Date(fromDate.getTime() - 1);
-    previousFromDate = new Date(previousToDate.getTime() - duration);
-  }
-
-  return { fromDate, toDate, previousFromDate, previousToDate, label, isSingleDay };
+/** Midnight IST of the IST calendar day containing `date`. */
+function startOfIstDay(date: Date): Date {
+  const shifted = new Date(date.getTime() + IST_OFFSET_MS);
+  return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) - IST_OFFSET_MS);
 }
 
-export async function getDashboardOverview(rangeParam: string = "last30") {
+/** Parses a YYYY-MM-DD string as midnight IST; null when invalid. */
+function parseIstDate(value?: string | null): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number);
+  const utc = Date.UTC(y, m - 1, d);
+  const check = new Date(utc);
+  if (check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
+  return new Date(utc - IST_OFFSET_MS);
+}
+
+function formatIstDate(date: Date, options: Intl.DateTimeFormatOptions) {
+  return date.toLocaleDateString("en-IN", { ...options, timeZone: STORE_TIME_ZONE });
+}
+
+export type DateRange = {
+  key: string;
+  label: string;
+  /** Inclusive start; null means "all time". */
+  fromDate: Date | null;
+  /** Exclusive end. */
+  toDate: Date;
+  previousFromDate: Date | null;
+  isSingleDay: boolean;
+};
+
+/**
+ * Supported keys: all, today, yesterday, last7, last30, quarter, days_N, custom (with from/to YYYY-MM-DD).
+ * Unknown keys fall back to `fallback`.
+ */
+export function parseDateRange(
+  rangeParam: string | null | undefined,
+  options: { from?: string | null; to?: string | null; fallback?: string } = {},
+): DateRange {
+  const fallback = options.fallback ?? "last30";
+  const key = (rangeParam || fallback).toLowerCase().trim();
+  const startOfToday = startOfIstDay(new Date());
+  const endOfToday = new Date(startOfToday.getTime() + DAY_MS);
+
+  const lastDays = (count: number, label: string, rangeKey: string): DateRange => {
+    const fromDate = new Date(endOfToday.getTime() - count * DAY_MS);
+    return {
+      key: rangeKey,
+      label,
+      fromDate,
+      toDate: endOfToday,
+      previousFromDate: new Date(fromDate.getTime() - count * DAY_MS),
+      isSingleDay: count === 1,
+    };
+  };
+
+  switch (key) {
+    case "all":
+      return { key, label: "All time", fromDate: null, toDate: endOfToday, previousFromDate: null, isSingleDay: false };
+    case "today":
+      return lastDays(1, "Today", key);
+    case "yesterday": {
+      const fromDate = new Date(startOfToday.getTime() - DAY_MS);
+      return {
+        key,
+        label: "Yesterday",
+        fromDate,
+        toDate: startOfToday,
+        previousFromDate: new Date(fromDate.getTime() - DAY_MS),
+        isSingleDay: true,
+      };
+    }
+    case "last7":
+    case "7d":
+      return lastDays(7, "Last 7 days", "last7");
+    case "last30":
+      return lastDays(30, "Last 30 days", "last30");
+    case "quarter": {
+      const shifted = new Date(startOfToday.getTime() + IST_OFFSET_MS);
+      const quarterStartMonth = Math.floor(shifted.getUTCMonth() / 3) * 3;
+      const fromDate = new Date(Date.UTC(shifted.getUTCFullYear(), quarterStartMonth, 1) - IST_OFFSET_MS);
+      const duration = endOfToday.getTime() - fromDate.getTime();
+      return {
+        key,
+        label: "Quarter to date",
+        fromDate,
+        toDate: endOfToday,
+        previousFromDate: new Date(fromDate.getTime() - duration),
+        isSingleDay: false,
+      };
+    }
+    case "custom": {
+      const from = parseIstDate(options.from);
+      const to = parseIstDate(options.to);
+      if (!from || !to) break;
+      const [start, end] = from <= to ? [from, to] : [to, from];
+      const toDate = new Date(end.getTime() + DAY_MS);
+      const duration = toDate.getTime() - start.getTime();
+      const sameDay = duration === DAY_MS;
+      const fmt = (d: Date) => formatIstDate(d, { day: "numeric", month: "short", year: "numeric" });
+      return {
+        key,
+        label: sameDay ? fmt(start) : `${fmt(start)} – ${fmt(end)}`,
+        fromDate: start,
+        toDate,
+        previousFromDate: new Date(start.getTime() - duration),
+        isSingleDay: sameDay,
+      };
+    }
+    default: {
+      const match = /^days_(\d{1,4})$/.exec(key);
+      if (match) {
+        const count = Math.min(Math.max(parseInt(match[1], 10), 1), 3650);
+        if (count === 30) return lastDays(30, "Last 30 days", "last30");
+        if (count === 7) return lastDays(7, "Last 7 days", "last7");
+        return lastDays(count, count === 1 ? "Today" : `Last ${count} days`, `days_${count}`);
+      }
+    }
+  }
+
+  return key === fallback ? parseDateRange("last30") : parseDateRange(fallback, { fallback: "last30" });
+}
+
+export async function getDashboardOverview(
+  rangeParam: string = "last30",
+  custom: { from?: string | null; to?: string | null } = {},
+) {
   const [orders, inventory, customerCount] = await Promise.all([
     getOrdersForDashboard(),
     db.product.findMany({ select: { quantity: true } }),
@@ -117,11 +160,21 @@ export async function getDashboardOverview(rangeParam: string = "last30") {
   ]);
 
   const activeOrders = orders.filter((order: any) => order.status !== "CANCELLED");
-  const { fromDate, toDate, previousFromDate, previousToDate, label: rangeLabelText, isSingleDay } = parseRangeDates(rangeParam);
+  // The overview always compares against a previous period, so "all" falls back to last 30 days.
+  const parsed = parseDateRange(rangeParam, { ...custom, fallback: "last30" });
+  const range = parsed.fromDate && parsed.previousFromDate ? parsed : parseDateRange("last30");
+  const fromDate = range.fromDate as Date;
+  const previousFromDate = range.previousFromDate as Date;
+  const { toDate, isSingleDay } = range;
+  const periodLength = toDate.getTime() - fromDate.getTime();
 
-  const periodOrders = activeOrders.filter(
-    (order: any) => order.createdAt >= fromDate && order.createdAt <= toDate
-  );
+  const inRange = (date: Date, start: Date, end: Date) => date >= start && date < end;
+  const salesBetween = (start: Date, end: Date) =>
+    activeOrders
+      .filter((o: any) => inRange(o.createdAt, start, end))
+      .reduce((sum: number, o: any) => sum + o.total, 0);
+
+  const periodOrders = activeOrders.filter((order: any) => inRange(order.createdAt, fromDate, toDate));
   const totalSales = activeOrders.reduce((sum: number, order: any) => sum + order.total, 0);
   const itemsOrdered = activeOrders.reduce(
     (sum: number, order: any) => sum + order.items.reduce((itemSum: number, item: any) => itemSum + item.quantity, 0),
@@ -142,78 +195,34 @@ export async function getDashboardOverview(rangeParam: string = "last30") {
     }
   }
 
-  let chartData: { date: string; current: number; previous: number }[] = [];
-
-  if (isSingleDay) {
-    chartData = [0, 4, 8, 12, 16, 20].map((hour) => {
-      const slotStart = new Date(fromDate);
-      slotStart.setHours(hour, 0, 0, 0);
-      const slotEnd = new Date(fromDate);
-      slotEnd.setHours(hour + 4, 0, 0, 0);
-
-      const prevSlotStart = new Date(previousFromDate);
-      prevSlotStart.setHours(hour, 0, 0, 0);
-      const prevSlotEnd = new Date(previousFromDate);
-      prevSlotEnd.setHours(hour + 4, 0, 0, 0);
-
-      const currentVal = activeOrders
-        .filter((o: any) => o.createdAt >= slotStart && o.createdAt < slotEnd)
-        .reduce((sum: number, o: any) => sum + o.total, 0);
-      const prevVal = activeOrders
-        .filter((o: any) => o.createdAt >= prevSlotStart && o.createdAt < prevSlotEnd)
-        .reduce((sum: number, o: any) => sum + o.total, 0);
-
-      return {
-        date: `${hour.toString().padStart(2, "0")}:00`,
-        current: currentVal,
-        previous: prevVal,
-      };
-    });
-  } else {
-    // Keep a point for every calendar day. The previous three-day sampling
-    // labelled the final 27–29 Aug bucket as "27 Aug", which looked as if the
-    // dashboard was behind. Daily data preserves today's date and sales.
-    const step = 1;
-    const points: Date[] = [];
-    const curr = new Date(fromDate);
-    while (curr <= toDate) {
-      points.push(new Date(curr));
-      curr.setDate(curr.getDate() + step);
-    }
-
-    const prevOffset = fromDate.getTime() - previousFromDate.getTime();
-
-    chartData = points.map((pt: Date) => {
-      const dayEnd = new Date(pt);
-      dayEnd.setDate(dayEnd.getDate() + step);
-
-      const prevPtStart = new Date(pt.getTime() - prevOffset);
-      const prevPtEnd = new Date(dayEnd.getTime() - prevOffset);
-
-      return {
-        date: pt.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
-        current: activeOrders
-          .filter((o: any) => o.createdAt >= pt && o.createdAt < dayEnd)
-          .reduce((sum: number, o: any) => sum + o.total, 0),
-        previous: activeOrders
-          .filter((o: any) => o.createdAt >= prevPtStart && o.createdAt < prevPtEnd)
-          .reduce((sum: number, o: any) => sum + o.total, 0),
-      };
+  // Single day: 4-hour IST buckets. Otherwise one point per IST calendar day,
+  // compared with the same offset into the previous period.
+  const HOUR_MS = 60 * 60 * 1000;
+  const bucketMs = isSingleDay ? 4 * HOUR_MS : 24 * HOUR_MS;
+  const previousOffset = fromDate.getTime() - previousFromDate.getTime();
+  const chartData: { date: string; current: number; previous: number }[] = [];
+  for (let start = fromDate.getTime(); start < toDate.getTime(); start += bucketMs) {
+    const end = Math.min(start + bucketMs, toDate.getTime());
+    const bucketStart = new Date(start);
+    chartData.push({
+      date: isSingleDay
+        ? bucketStart.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" })
+        : bucketStart.toLocaleDateString("en-IN", { month: "short", day: "numeric", timeZone: "Asia/Kolkata" }),
+      current: salesBetween(bucketStart, new Date(end)),
+      previous: salesBetween(new Date(start - previousOffset), new Date(end - previousOffset)),
     });
   }
 
-  const formatDateRange = (from: Date, to: Date) => {
+  const formatDateRange = (from: Date, exclusiveEnd: Date) => {
     const format = (date: Date) =>
-      date.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" });
-    if (from.toDateString() === to.toDateString()) {
-      return format(from);
-    }
-    return `${format(from)}–${format(to)}`;
+      date.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Kolkata" });
+    const lastDay = new Date(exclusiveEnd.getTime() - 1);
+    return format(from) === format(lastDay) ? format(from) : `${format(from)}–${format(lastDay)}`;
   };
 
   return {
-    rangeLabel: rangeLabelText,
-    rangeKey: rangeParam,
+    rangeLabel: range.label,
+    rangeKey: range.key,
     totalSales,
     periodSales: periodOrders.reduce((sum: number, order: any) => sum + order.total, 0),
     orderCount: orders.length,
@@ -236,7 +245,7 @@ export async function getDashboardOverview(rangeParam: string = "last30") {
       .slice(0, 5),
     chartData,
     currentPeriodLabel: formatDateRange(fromDate, toDate),
-    previousPeriodLabel: formatDateRange(previousFromDate, previousToDate),
+    previousPeriodLabel: formatDateRange(previousFromDate, new Date(previousFromDate.getTime() + periodLength)),
     lowStockCount: inventory.filter((product: any) => product.quantity > 0 && product.quantity <= 5).length,
     outOfStockCount: inventory.filter((product: any) => product.quantity === 0).length,
   };
@@ -300,22 +309,14 @@ export async function getCustomerForDashboard(id: string) {
   };
 }
 
-export async function getAnalyticsData(range: string = "all") {
-  const now = new Date();
-  let startDate: Date | null = null;
-
-  if (range === "today") {
-    startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  } else if (range === "last7") {
-    startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 7);
-  } else if (range === "last30") {
-    startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 30);
-  }
-
-  const whereClause = startDate
-    ? { AND: [paidOrCodOrderPrismaFilter, { createdAt: { gte: startDate } }] }
+export async function getAnalyticsData(
+  rangeParam: string = "all",
+  custom: { from?: string | null; to?: string | null } = {},
+) {
+  const range = parseDateRange(rangeParam, { ...custom, fallback: "all" });
+  const createdAtFilter = range.fromDate ? { createdAt: { gte: range.fromDate, lt: range.toDate } } : null;
+  const whereClause = createdAtFilter
+    ? { AND: [paidOrCodOrderPrismaFilter, createdAtFilter] }
     : paidOrCodOrderPrismaFilter;
 
   const [orders, customers, orderItems] = await Promise.all([
@@ -335,13 +336,8 @@ export async function getAnalyticsData(range: string = "all") {
       select: { id: true, _count: { select: { orders: true } } },
     }),
     db.orderItem.findMany({
-      where: startDate
-        ? {
-            AND: [
-              { order: paidOrCodOrderPrismaFilter },
-              { order: { createdAt: { gte: startDate } } },
-            ],
-          }
+      where: createdAtFilter
+        ? { AND: [{ order: paidOrCodOrderPrismaFilter }, { order: createdAtFilter }] }
         : { order: paidOrCodOrderPrismaFilter },
       include: {
         product: { select: { id: true, name: true, price: true } },
@@ -380,7 +376,10 @@ export async function getAnalyticsData(range: string = "all") {
   const salesByProduct = Array.from(productSalesMap.values()).sort((a: any, b: any) => b.totalSales - a.totalSales);
 
   return {
-    range,
+    range: range.key,
+    rangeLabel: range.label,
+    from: custom.from ?? null,
+    to: custom.to ?? null,
     grossSales,
     totalOrders,
     ordersFulfilled,

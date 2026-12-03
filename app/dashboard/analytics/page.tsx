@@ -18,7 +18,10 @@ export default async function AnalyticsPage({
 }) {
   const resolvedSearchParams = (await searchParams) || {};
   const selectedRange = resolvedSearchParams.range || "all";
-  const analytics = await getAnalyticsData(selectedRange);
+  const analytics = await getAnalyticsData(selectedRange, {
+    from: resolvedSearchParams.from,
+    to: resolvedSearchParams.to,
+  });
 
   return (
     <TooltipProvider>
@@ -28,7 +31,7 @@ export default async function AnalyticsPage({
           <main className="min-h-full flex-1 bg-[#f5f5f5] p-4 text-black sm:p-6">
             <AnalyticsView
               analytics={analytics}
-              selectedRange={selectedRange}
+              selectedRange={analytics.range}
             />
           </main>
         </SidebarInset>

@@ -7,11 +7,11 @@ import { getDashboardOverview } from "@/lib/server/controllers/dashboard.control
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string }>
+  searchParams: Promise<{ range?: string; from?: string; to?: string }>
 }) {
   const params = await searchParams
   const range = params?.range || "last30"
-  const overview = await getDashboardOverview(range)
+  const overview = await getDashboardOverview(range, { from: params?.from, to: params?.to })
 
   return (
     <TooltipProvider>

@@ -11,6 +11,10 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const range = searchParams.get("range") || "last30"
 
-  const data = await getDashboardOverview(range)
-  return NextResponse.json(data)
+  const data = await getDashboardOverview(range, {
+    from: searchParams.get("from"),
+    to: searchParams.get("to"),
+  })
+  // Per-admin, per-range data: never let the WAF/CDN or browser cache it.
+  return NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } })
 }

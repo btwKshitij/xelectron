@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { captureOrderPricing } from "@/lib/server/order-pricing";
 import type { Prisma } from "@prisma/client";
 import { isOrderPaidOrCod, paidOrCodOrderPrismaFilter } from "@/lib/server/orders-filter";
+import { ATTRIBUTION_COOKIE, parseAttributionCookie, type Attribution } from "@/lib/attribution";
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
@@ -156,16 +157,31 @@ export type CreateOrderInput = {
   }[];
   createAccount?: boolean;
   password?: string;
+  /** Defaults to the shopper's xe_attr cookie when called inside a request. */
+  attribution?: Attribution | null;
 };
+
+/** Reads the shopper's marketing attribution cookie; null outside a request or when absent. */
+async function readRequestAttribution(): Promise<Attribution | null> {
+  try {
+    const { cookies } = await import("next/headers");
+    const store = await cookies();
+    return parseAttributionCookie(store.get(ATTRIBUTION_COOKIE)?.value);
+  } catch {
+    return null;
+  }
+}
 
 export async function createOrder(data: CreateOrderInput) {
   const pricingSummary = await captureOrderPricing(data);
   const cleanEmail = data.customerEmail ? data.customerEmail.toLowerCase().trim() : undefined;
   const cleanPhone = (data.customerPhone || data.phone)?.trim();
+  const attribution = data.attribution !== undefined ? data.attribution : await readRequestAttribution();
 
   return db.order.create({
     data: {
       userId: data.userId || null,
+      ...(attribution ? { attribution } : {}),
       total: data.total,
       pricingSummary,
       shippingAddress: data.shippingAddress,

@@ -1,7 +1,7 @@
 "use client"
 
 import { formatOrderReference } from "@/lib/order-reference";
-import { useState } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -51,19 +51,64 @@ function formatOrderStatus(status: string) {
   return status.charAt(0) + status.slice(1).toLowerCase()
 }
 
+const RANGE_OPTIONS = [
+  { label: "Today", key: "today" },
+  { label: "Yesterday", key: "yesterday" },
+  { label: "Last 7 days", key: "last7" },
+  { label: "Last 30 days", key: "last30" },
+  { label: "Quarter to date", key: "quarter" },
+] as const
+
+/** YYYY-MM-DD in the viewer's local calendar. */
+function toDateInputValue(date: Date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, "0")
+  const d = String(date.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
 export function AdminOverview({ data }: { data: DashboardData }) {
   const router = useRouter()
+  const [isLoading, startTransition] = useTransition()
+  const pickerRef = useRef<HTMLDivElement>(null)
 
-  const [currentData, setCurrentData] = useState<DashboardData>(data)
-  const [isLoading, setIsLoading] = useState(false)
+  // Data comes straight from the server page, which re-renders on every ?range= change.
+  const currentData = data
   const [isExpanded, setIsExpanded] = useState(true)
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false)
   const [selectedMetric, setSelectedMetric] = useState("Total sales")
 
+  const todayValue = toDateInputValue(new Date())
   const [customNum, setCustomNum] = useState("30")
   const [customUnit, setCustomUnit] = useState("Days")
+  const [customFrom, setCustomFrom] = useState(() => {
+    const d = new Date()
+    d.setDate(d.getDate() - 29)
+    return toDateInputValue(d)
+  })
+  const [customTo, setCustomTo] = useState(todayValue)
 
   const rangeLabel = currentData.rangeLabel || "Last 30 days"
+  const rangeKey = currentData.rangeKey || "last30"
+  const customCount = parseInt(customNum, 10)
+  const lastNInvalid = !Number.isFinite(customCount) || customCount < 1
+  const dateRangeInvalid = !customFrom || !customTo || customFrom > customTo
+
+  useEffect(() => {
+    if (!isDatePickerOpen) return
+    function onPointerDown(event: PointerEvent) {
+      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) setIsDatePickerOpen(false)
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setIsDatePickerOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [isDatePickerOpen])
 
   const hour = new Date().getHours()
   const greeting = hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening"
@@ -74,59 +119,28 @@ export function AdminOverview({ data }: { data: DashboardData }) {
     { label: "Conversion rate", value: "—", change: "No data" },
   ]
   const chartMaximum = Math.max(10, ...currentData.chartData.flatMap((point) => [point.current, point.previous]))
-  const today = new Date()
-  const calendarMonths = [-1, 0].map((offset) => {
-    const month = new Date(today.getFullYear(), today.getMonth() + offset, 1)
-    return {
-      label: month.toLocaleDateString("en-IN", { month: "long", year: "numeric" }),
-      firstDay: month.getDay(),
-      dayCount: new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate(),
-    }
-  })
 
-  async function applyRangeKey(rangeKey: string) {
-    setIsLoading(true)
+  function navigate(params: Record<string, string>) {
     setIsDatePickerOpen(false)
-
-    router.push(`/dashboard?range=${rangeKey}`, { scroll: false })
-
-    try {
-      const res = await fetch(`/api/admin/dashboard-overview?range=${rangeKey}`)
-      if (res.ok) {
-        const updated = await res.json()
-        setCurrentData(updated)
-      }
-    } catch (err) {
-      console.error("Failed to fetch dashboard overview data:", err)
-    } finally {
-      setIsLoading(false)
-    }
+    startTransition(() => {
+      router.push(`/dashboard?${new URLSearchParams(params).toString()}`, { scroll: false })
+    })
   }
 
-  function handleOptionClick(option: string) {
-    let key = "last30"
-    if (option === "Today") key = "today"
-    else if (option === "Yesterday") key = "yesterday"
-    else if (option === "Last 7 days") key = "last7"
-    else if (option === "Last 30 days") key = "last30"
-    else if (option === "Quarter to date") key = "quarter"
-    else if (option === "Custom range") return
-
-    applyRangeKey(key)
+  function handleApplyLastN() {
+    if (lastNInvalid) return
+    const multiplier = customUnit === "Weeks" ? 7 : customUnit === "Months" ? 30 : 1
+    navigate({ range: `days_${customCount * multiplier}` })
   }
 
-  function handleApplyCustom() {
-    const count = parseInt(customNum, 10) || 30
-    let totalDays = count
-    if (customUnit === "Weeks") totalDays = count * 7
-    if (customUnit === "Months") totalDays = count * 30
-
-    applyRangeKey(`days_${totalDays}`)
+  function handleApplyDates() {
+    if (dateRangeInvalid) return
+    navigate({ range: "custom", from: customFrom, to: customTo })
   }
 
   return (
-    <section className={`relative flex min-w-0 flex-1 flex-col gap-4 bg-[#f5f5f5] p-4 pt-6 transition-opacity ${isLoading ? "opacity-70 pointer-events-none" : "opacity-100"}`}>
-      <div className="relative flex items-center justify-between gap-4 min-w-0">
+    <section className={`relative flex min-w-0 flex-1 flex-col gap-4 bg-[#f5f5f5] p-4 pt-6 transition-opacity ${isLoading ? "opacity-70 pointer-events-none" : "opacity-100"}`} aria-busy={isLoading}>
+      <div ref={pickerRef} className="relative flex items-center justify-between gap-4 min-w-0">
         <div className="min-w-0">
           <h1 className="mt-1 truncate text-lg font-semibold tracking-tight text-black">
             {greeting}, Admin
@@ -138,70 +152,107 @@ export function AdminOverview({ data }: { data: DashboardData }) {
         <button
           type="button"
           aria-expanded={isDatePickerOpen}
+          aria-haspopup="dialog"
           onClick={() => setIsDatePickerOpen((open) => !open)}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-black/25 bg-white px-2.5 text-xs font-medium text-black/75 shadow-sm transition-colors hover:bg-black/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/25"
+          className="inline-flex h-8 max-w-[55%] shrink-0 items-center gap-1.5 rounded-lg border border-black/25 bg-white px-2.5 text-xs font-medium text-black/75 shadow-sm transition-colors hover:bg-black/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/25"
         >
-          {isLoading ? <Loader2 className="size-3.5 animate-spin text-black/65" /> : <CalendarDays className="size-3.5 text-black/65" />}
-          {rangeLabel}
-          <ChevronDown className="size-3.5 text-black/55" />
+          {isLoading ? <Loader2 className="size-3.5 shrink-0 animate-spin text-black/65" /> : <CalendarDays className="size-3.5 shrink-0 text-black/65" />}
+          <span className="truncate">{rangeLabel}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-black/55" />
         </button>
 
         {isDatePickerOpen ? (
-          <div className="absolute right-0 top-10 z-30 flex w-[min(680px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-black/15 bg-white shadow-xl">
-            <div className="hidden w-40 shrink-0 border-r border-black/10 bg-[#fafafa] p-2 sm:block">
-              {["Today", "Yesterday", "Last 7 days", "Last 30 days", "Quarter to date", "Custom range"].map((option) => (
+          <div
+            role="dialog"
+            aria-label="Choose date range"
+            className="absolute right-0 top-10 z-30 flex w-[min(560px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-black/15 bg-white shadow-xl sm:flex-row"
+          >
+            <div className="flex shrink-0 flex-wrap gap-1 border-b border-black/10 bg-[#fafafa] p-2 sm:w-40 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r">
+              {RANGE_OPTIONS.map((option) => (
                 <button
-                  key={option}
+                  key={option.key}
                   type="button"
-                  onClick={() => handleOptionClick(option)}
-                  className={`w-full rounded-md px-2 py-2 text-left text-xs transition-colors hover:bg-black/5 ${
-                    option === rangeLabel ? "bg-black/10 font-medium text-black" : "text-black/70"
+                  onClick={() => navigate({ range: option.key })}
+                  aria-pressed={option.key === rangeKey}
+                  className={`rounded-md px-2 py-2 text-left text-xs transition-colors hover:bg-black/5 sm:w-full ${
+                    option.key === rangeKey ? "bg-black/10 font-medium text-black" : "text-black/70"
                   }`}
                 >
-                  {option}
+                  {option.label}
                 </button>
               ))}
             </div>
-            <div className="min-w-0 flex-1 p-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-black/70">Last</span>
-                <input
-                  aria-label="Number of days"
-                  value={customNum}
-                  onChange={(e) => setCustomNum(e.target.value)}
-                  className="h-8 w-20 rounded-md border border-black/20 px-2 outline-none focus:border-black/50"
-                />
-                <select
-                  aria-label="Date unit"
-                  value={customUnit}
-                  onChange={(e) => setCustomUnit(e.target.value)}
-                  className="h-8 rounded-md border border-black/20 bg-white px-2 outline-none focus:border-black/50"
+            <div className="min-w-0 flex-1 space-y-4 p-4 text-xs">
+              <div>
+                <p className="mb-2 font-medium text-black/80">Last period</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-black/70">Last</span>
+                  <input
+                    aria-label="Number of periods"
+                    type="number"
+                    min={1}
+                    inputMode="numeric"
+                    value={customNum}
+                    onChange={(e) => setCustomNum(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleApplyLastN() }}
+                    className="h-8 w-20 rounded-md border border-black/20 px-2 outline-none focus:border-black/50"
+                  />
+                  <select
+                    aria-label="Period unit"
+                    value={customUnit}
+                    onChange={(e) => setCustomUnit(e.target.value)}
+                    className="h-8 rounded-md border border-black/20 bg-white px-2 outline-none focus:border-black/50"
+                  >
+                    <option>Days</option>
+                    <option>Weeks</option>
+                    <option>Months</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleApplyLastN}
+                    disabled={lastNInvalid}
+                    className="rounded-md bg-black px-3 py-1.5 text-white hover:bg-black/80 disabled:opacity-40"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+              <div className="border-t border-black/10 pt-4">
+                <p className="mb-2 font-medium text-black/80">Date range</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-black/70">
+                    From
+                    <input
+                      type="date"
+                      value={customFrom}
+                      max={customTo || todayValue}
+                      onChange={(e) => setCustomFrom(e.target.value)}
+                      className="h-8 rounded-md border border-black/20 px-2 outline-none focus:border-black/50"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-black/70">
+                    To
+                    <input
+                      type="date"
+                      value={customTo}
+                      min={customFrom || undefined}
+                      max={todayValue}
+                      onChange={(e) => setCustomTo(e.target.value)}
+                      className="h-8 rounded-md border border-black/20 px-2 outline-none focus:border-black/50"
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-black/10 pt-3">
+                <button type="button" onClick={() => setIsDatePickerOpen(false)} className="rounded-md border border-black/20 px-3 py-1.5">Cancel</button>
+                <button
+                  type="button"
+                  onClick={handleApplyDates}
+                  disabled={dateRangeInvalid}
+                  className="rounded-md bg-black px-3 py-1.5 text-white hover:bg-black/80 disabled:opacity-40"
                 >
-                  <option>Days</option>
-                  <option>Weeks</option>
-                  <option>Months</option>
-                </select>
-                <label className="inline-flex items-center gap-1.5 text-black/70">
-                  <input type="checkbox" defaultChecked className="accent-black" /> Include today
-                </label>
-              </div>
-              <div className="mt-5 grid grid-cols-2 gap-6 text-xs text-black/75">
-                {calendarMonths.map((month) => (
-                  <div key={month.label}>
-                    <p className="mb-3 text-center font-semibold">{month.label}</p>
-                    <div className="grid grid-cols-7 gap-y-2 text-center text-black/60">
-                      {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => <span key={day} className="text-[10px]">{day}</span>)}
-                      {Array.from({ length: month.firstDay + month.dayCount }, (_, index) => {
-                        const day = index - month.firstDay + 1
-                        return <span key={index} className="px-1 py-0.5">{day > 0 ? day : ""}</span>
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-5 flex justify-end gap-2 border-t border-black/10 pt-3">
-                <button type="button" onClick={() => setIsDatePickerOpen(false)} className="rounded-md border border-black/20 px-3 py-1.5 text-xs">Cancel</button>
-                <button type="button" onClick={handleApplyCustom} className="rounded-md bg-black px-3 py-1.5 text-xs text-white hover:bg-black/80">Apply</button>
+                  Apply dates
+                </button>
               </div>
             </div>
           </div>

@@ -8,12 +8,15 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const range = searchParams.get("range") || "all";
 
-    const analytics = await getAnalyticsData(range);
+    const analytics = await getAnalyticsData(range, {
+      from: searchParams.get("from"),
+      to: searchParams.get("to"),
+    });
 
     const rows: string[][] = [
       ["XELECTRON SALES & ANALYTICS REPORT"],
       [`Generated At`, new Date().toLocaleString("en-IN")],
-      [`Time Range`, range.toUpperCase()],
+      [`Time Range`, `"${analytics.rangeLabel}"`],
       [],
       ["KEY PERFORMANCE METRICS"],
       ["Metric", "Value"],
@@ -46,7 +49,8 @@ export async function GET(request: NextRequest) {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="xelectron-analytics-report-${range}-${Date.now()}.csv"`,
+        "Content-Disposition": `attachment; filename="xelectron-analytics-report-${analytics.range}-${Date.now()}.csv"`,
+        "Cache-Control": "private, no-store",
       },
     });
   } catch (error) {

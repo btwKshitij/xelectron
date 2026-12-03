@@ -1,3 +1,5 @@
+import { TRACKING_QUERY_KEYS } from "./attribution";
+
 export const SITE_URL = "https://www.xelectron.com";
 
 export const PUBLIC_PATHS = ["/", "/shop", "/about-us", "/contact", "/blog", "/bulk-order", "/careers", "/find-a-store", "/service-centers", "/pickup-drop-service", "/repair-replacement", "/downloads", "/firmware-updates", "/troubleshooting", "/warranty-registration", "/warranty-terms", "/privacy-policy", "/privacy-choices", "/terms-of-use", "/terms-policy"];
@@ -13,6 +15,9 @@ export function normalizePublicQuery(url: URL) {
   if (!PUBLIC_PATHS.includes(path) && !/^\/(product|blog)\/[^/]+$/.test(path)) return;
   for (const key of Array.from(url.searchParams.keys())) {
     if (key === "_rsc" || (path === "/shop" && key === "filter")) continue;
+    // Ad/campaign tags must reach the page so the Meta Pixel can set _fbc and
+    // the storefront can record order attribution. rel=canonical still dedupes.
+    if ((TRACKING_QUERY_KEYS as readonly string[]).includes(key)) continue;
     url.searchParams.delete(key);
   }
   if (path === "/shop" && url.searchParams.has("filter")) {

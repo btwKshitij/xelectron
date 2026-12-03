@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import PageTracking from "@/components/analytics/page-tracking";
+import AttributionCapture from "@/components/analytics/attribution-capture";
 import type { Metadata } from "next";
 import Script from "next/script";
 import "./globals.css";
@@ -78,6 +79,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         ) : null}
         <ChunkErrorHandler />
         <Suspense fallback={null}><PageTracking /></Suspense>
+        <AttributionCapture />
         <CartProvider>
           {children}
           <FestiveOfferPopup />

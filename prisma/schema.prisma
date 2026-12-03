@@ -364,6 +364,8 @@ model Order {
   pricingSummary    Json?       @map("pricing_summary")
   estimatedDelivery String?     @map("estimated_delivery")
   internalNotes     String?     @map("internal_notes")
+  /// Marketing source captured from the xe_attr cookie at checkout (see lib/attribution.ts).
+  attribution       Json?
 
   userId            String?     @map("user_id")
   user              User?       @relation(fields: [userId], references: [id])
