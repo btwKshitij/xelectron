@@ -66,9 +66,8 @@ export async function POST(request: NextRequest) {
       customerName: body.customerName || (body.firstName ? `${body.firstName} ${body.lastName || ""}`.trim() : user?.name),
       customerEmail: cleanEmail,
       customerPhone: cleanPhone,
-      // Never trust attribution from the request body; read the xe_attr cookie
-      // instead. Admin-placed orders are not attributed to the admin's browsing.
-      attribution: user?.role === "ADMIN" ? null : undefined,
+      // Never trust attribution from the request body; createOrder reads the xe_attr cookie.
+      attribution: undefined,
     });
 
     // If an account was automatically created during order placement, set session cookie

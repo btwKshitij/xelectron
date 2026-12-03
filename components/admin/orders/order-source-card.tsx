@@ -72,7 +72,7 @@ function sameTouch(a: AttributionTouch, b: AttributionTouch) {
 
 export function OrderSourceCard({ attribution }: { attribution: unknown }) {
   const data = sanitizeAttribution(attribution);
-  // null/missing: the order predates source tracking (or was created by an admin).
+  // null/missing: the order predates source tracking.
   const tracked = Boolean(attribution && typeof attribution === "object");
   const last = data?.last ?? data?.first;
   const first = data?.first;
@@ -96,7 +96,8 @@ export function OrderSourceCard({ attribution }: { attribution: unknown }) {
           <div className="space-y-1">
             <p className="text-sm font-semibold text-black/70">Not tracked</p>
             <p className="text-xs text-black/55">
-              This order was placed before order-source tracking was enabled, or was created from the admin panel.
+              This order was placed before order-source tracking was enabled. Orders placed from now on will show
+              their source here.
             </p>
           </div>
         )
