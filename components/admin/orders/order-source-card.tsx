@@ -72,6 +72,8 @@ function sameTouch(a: AttributionTouch, b: AttributionTouch) {
 
 export function OrderSourceCard({ attribution }: { attribution: unknown }) {
   const data = sanitizeAttribution(attribution);
+  // null/missing: the order predates source tracking (or was created by an admin).
+  const tracked = Boolean(attribution && typeof attribution === "object");
   const last = data?.last ?? data?.first;
   const first = data?.first;
 
@@ -82,12 +84,22 @@ export function OrderSourceCard({ attribution }: { attribution: unknown }) {
         <span>Order source</span>
       </h3>
       {!last ? (
-        <div className="space-y-1">
-          <p className="text-sm font-semibold text-black">Direct / unknown</p>
-          <p className="text-xs text-black/55">
-            No ad click, campaign link or external referrer was recorded for this shopper.
-          </p>
-        </div>
+        tracked ? (
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-black">Direct visit</p>
+            <p className="text-xs text-black/55">
+              The shopper did not arrive from an ad, campaign link or another website (typed the address, used a
+              bookmark, or the app hid the referrer) in the last 90 days.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-black/70">Not tracked</p>
+            <p className="text-xs text-black/55">
+              This order was placed before order-source tracking was enabled, or was created from the admin panel.
+            </p>
+          </div>
+        )
       ) : (
         <>
           <TouchDetails touch={last} heading={first && !sameTouch(first, last) ? "Last click before order" : undefined} />

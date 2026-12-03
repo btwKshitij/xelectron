@@ -176,7 +176,13 @@ export async function createOrder(data: CreateOrderInput) {
   const pricingSummary = await captureOrderPricing(data);
   const cleanEmail = data.customerEmail ? data.customerEmail.toLowerCase().trim() : undefined;
   const cleanPhone = (data.customerPhone || data.phone)?.trim();
-  const attribution = data.attribution !== undefined ? data.attribution : await readRequestAttribution();
+  // Orders placed through the storefront always get a value: either the recorded
+  // touches or a bare marker meaning "checked, no ad/referrer" (a direct visit).
+  // null is reserved for orders where the source was never checked.
+  const attribution =
+    data.attribution !== undefined
+      ? data.attribution
+      : (await readRequestAttribution()) ?? { checkedAt: new Date().toISOString() };
 
   return db.order.create({
     data: {

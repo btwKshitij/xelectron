@@ -62,6 +62,8 @@ export type AttributionTouch = {
 export type Attribution = {
   first?: AttributionTouch;
   last?: AttributionTouch;
+  /** Set when an order checked for a source and found none (direct visit). */
+  checkedAt?: string;
 };
 
 const MAX_VALUE_LENGTH = 150;
