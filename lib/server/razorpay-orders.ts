@@ -93,12 +93,15 @@ export async function confirmRazorpayOrder(orderId: string, details: ConfirmRazo
   const result = await db.$transaction(async (tx: Prisma.TransactionClient) => {
     const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!order) return { found: false, confirmed: false, order: null as RazorpayOrderRecord | null };
-    if (order.status !== "PENDING" || order.paymentVerified) {
+    if (order.paymentVerified) {
+      return { found: true, confirmed: false, order };
+    }
+    if (order.status !== "PENDING" && order.status !== "CANCELLED") {
       return { found: true, confirmed: false, order };
     }
 
     const claimed = await tx.order.updateMany({
-      where: { id: orderId, status: "PENDING", paymentVerified: false },
+      where: { id: orderId, paymentVerified: false, status: { in: ["PENDING", "CANCELLED"] } },
       data: { status: "CONFIRMED", paymentVerified: true },
     });
     if (claimed.count !== 1) {

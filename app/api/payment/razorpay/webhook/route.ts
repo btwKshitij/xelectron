@@ -93,14 +93,13 @@ export async function POST(request: NextRequest) {
         }
       }
     } else if (event === "payment.failed") {
+      // Do NOT cancel the order here. Razorpay allows the customer to retry
+      // payment within the same checkout session (e.g. switch from UPI to card).
+      // Cancelling on the first failed attempt would prevent the retry from
+      // confirming the order. The order stays PENDING until either a successful
+      // payment confirms it or it expires via a separate cleanup process.
       if (dbOrderId) {
-        const cancelled = await db.order.updateMany({
-          where: { id: dbOrderId, status: "PENDING", paymentVerified: false },
-          data: {
-            status: "CANCELLED",
-          },
-        });
-        if (cancelled.count) await notifyOrderSms(dbOrderId, "paymentFailed");
+        console.log(`[Razorpay Webhook] Payment attempt failed for order ${dbOrderId} (payment ${paymentId}). Order kept PENDING for retry.`);
       }
     } else if (event === "refund.created" || event === "refund.processed") {
       const refund = eventPayload?.refund?.entity;

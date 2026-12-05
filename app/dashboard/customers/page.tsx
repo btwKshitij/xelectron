@@ -3,6 +3,7 @@ import { Plus, UserRound } from "lucide-react";
 
 import { AppSidebar } from "@/components/admin/navigation/app-sidebar";
 import { CustomerTableRows } from "@/components/admin/customers/customer-table-rows";
+import { DownloadCustomersButton } from "@/components/admin/customers/download-customers-button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getCustomersForDashboard } from "@/lib/server/controllers/dashboard.controller";
@@ -26,7 +27,10 @@ export default async function CustomersPage() {
                 <h1 className="flex items-center gap-2 text-lg font-semibold"><UserRound className="size-4" /> Customers</h1>
                 <p className="mt-1 text-xs text-black/55">Customers saved in your database.</p>
               </div>
-              <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-black px-3 text-xs font-medium text-white hover:bg-black/80"><Plus className="size-3.5" /> Add customer</button>
+              <div className="flex items-center gap-2">
+                <DownloadCustomersButton customers={customers} />
+                <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-black px-3 text-xs font-medium text-white hover:bg-black/80"><Plus className="size-3.5" /> Add customer</button>
+              </div>
             </div>
 
             <section className="mt-3 overflow-hidden rounded-xl border border-black/10 bg-white shadow-sm">
