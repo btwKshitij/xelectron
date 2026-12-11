@@ -12,6 +12,9 @@ import ChunkErrorHandler from "@/components/common/chunk-error-handler";
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.xelectron.com"),
   title: "XElectron",
+  verification: {
+    google: "1F3MeBfBqoTBvI1ZUkAQw_LH7d83c3WGMv0Vxn2YEa8",
+  },
   description: "Discover premium XElectron products, smart tech, and official support for home entertainment, lifestyle, and everyday innovation.",
   icons: {
     icon: [
