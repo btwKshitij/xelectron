@@ -45,7 +45,42 @@ SITE_URL=https://www.xelectron.com
 
 Leaving `META_CAPI_ACCESS_TOKEN` empty disables the relay and server Purchase; leaving `NEXT_PUBLIC_META_PIXEL_ID` empty disables the browser pixel.
 
-## GTM configuration (outside the repo)
+## Catalog ID matching and product feed
+
+The browser Pixel, CAPI relay and server Purchase all send the database
+`Product.id` as `content_ids` / `contents[].id`, with `content_type: product`.
+Catalog retailer IDs must match these strings exactly. SKU, slug, old platform
+IDs and Meta's own Graph object IDs are not interchangeable with these IDs.
+
+After deployment, the public feed is:
+`https://www.xelectron.com/meta-catalog.xml`.
+It uses those same IDs, storefront deal prices, product links, images and stock.
+Failures return HTTP 503 rather than a successful empty replacement feed.
+
+To resolve the reported 0% match rate:
+
+1. Download the catalog issues report and compare a reported event ID with the
+   same product's retailer ID in Commerce Manager. Inspect item rejection reasons
+   separately: an ID match does not resolve image, policy or availability errors.
+2. Review the existing data source before changing it. If its IDs differ, plan
+   replacement of obsolete items and review product sets; importing different IDs
+   alongside old items can create duplicates. Do not delete catalogs or disconnect
+   pixels without checking which campaigns use them.
+3. Configure the intended catalog's scheduled data feed to use the URL above,
+   fetch it, and inspect the import report. Verify item IDs, prices, images and stock.
+4. Ensure that catalog is connected to dataset/pixel `583156327630440`, and that
+   the affected ads use this catalog and the intended product set. The screenshot
+   shows five connected catalogs; inspect their purpose before making changes.
+5. In Events Manager Test Events, visit an in-stock product and add it to cart.
+   Compare both browser and server content IDs with the imported item. Verify
+   Purchase using a controlled order and the shared event ID for deduplication.
+6. Watch newly received events and the catalog match report. The historical
+   28-day percentage will not reset immediately after a successful fix.
+
+The feed alone does not modify Meta settings. Deployment, catalog import and
+live account verification are required before this incident can be called fixed.
+
+## GTM setup
 
 1. Google tag with Measurement ID `G-85W9EGF2W1`.
 2. One GA4 Event tag per dataLayer event listed above, trigger = Custom Event with the same name, reading the `ecommerce` object.
